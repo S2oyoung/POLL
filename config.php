@@ -2,11 +2,13 @@
 if (function_exists('opcache_reset')) {
     opcache_reset();
 }
-$db_host = '127.0.0.1';
-$db_port = '3306';     
-$db_user = 'root';     
-$db_pass = 'YOUR_DATABASE_PASSWORD'; 
-$db_name = 'POLL_';
+$env = file_exists(__DIR__ . '/env.php') ? require __DIR__ . '/env.php' : [];
+
+$db_host = $env['DB_HOST'] ?? '127.0.0.1';
+$db_port = $env['DB_PORT'] ?? '3306';     
+$db_user = $env['DB_USER'] ?? 'root';     
+$db_pass = $env['DB_PASS'] ?? ''; 
+$db_name = $env['DB_NAME'] ?? 'POLL_';
 
 try {
     // First connect without DB name to create the database if it doesn't exist

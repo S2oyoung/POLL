@@ -3,7 +3,8 @@ if (function_exists('opcache_reset')) {
     opcache_reset();
 }
 session_start();
-$ADMIN_PW = '7456';
+$env = file_exists(__DIR__ . '/env.php') ? require __DIR__ . '/env.php' : [];
+$ADMIN_PW = $env['ADMIN_PW'] ?? '7456';
 
 if (isset($_GET['logout'])) {
     session_destroy();
