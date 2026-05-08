@@ -1,4 +1,7 @@
 <?php
+if (function_exists('opcache_reset')) {
+    opcache_reset();
+}
 session_start();
 $ADMIN_PW = '7456';
 
@@ -28,30 +31,89 @@ if ($is_logged_in) {
     $stmt = $pdo->query("SELECT * FROM survey_responses ORDER BY created_at DESC");
     $responses = $stmt->fetchAll();
 
+    // CSV Export Logic
+    if (isset($_GET['export']) && $_GET['export'] === 'csv') {
+        header('Content-Type: text/csv; charset=utf-8');
+        header('Content-Disposition: attachment; filename="survey_responses_' . date('Ymd_His') . '.csv"');
+        
+        $output = fopen('php://output', 'w');
+        fputs($output, "\xEF\xBB\xBF"); // UTF-8 BOM for Excel
+        
+        fputcsv($output, ['ID', '유입 경로 (Q1)', '유입 경로 (기타)', '방문 목적 (Q2)', '첫인상 (Q3)', '정보 탐색 (Q4)', '유용한 콘텐츠 (Q5)', '추가 희망 기능 (Q6)', '추가 희망 기능 (기타)', '추천 의향 (Q7)', '제출일']);
+        
+        foreach ($responses as $row) {
+            fputcsv($output, [
+                $row['id'],
+                $row['q1_path'],
+                $row['q1_other'],
+                $row['q2_info'],
+                $row['q3_impression'],
+                $row['q4_find'],
+                $row['q5_content'],
+                $row['q6_feature'],
+                $row['q6_other'],
+                $row['q7_score'] !== null ? $row['q7_score'] : '',
+                $row['created_at']
+            ]);
+        }
+        fclose($output);
+        exit;
+    }
+
     $total_responses = count($responses);
 
     // Calculate average NPS (Q7)
     $nps_sum = 0;
     $nps_count = 0;
+    
+    // Detailed stats
+    $path_stats = [];
+    $q2_stats = [];
+    $q3_stats = [];
+    $q6_stats = [];
+    $nps_dist = array_fill(0, 11, 0);
+
     foreach ($responses as $row) {
         if ($row['q7_score'] !== null) {
             $nps_sum += $row['q7_score'];
             $nps_count++;
+            $nps_dist[$row['q7_score']]++;
+        }
+
+        // Q1
+        $p = $row['q1_path'];
+        if ($p === '기타' && $row['q1_other']) $p = '기타 (' . $row['q1_other'] . ')';
+        if ($p) $path_stats[$p] = ($path_stats[$p] ?? 0) + 1;
+
+        // Q2
+        if ($row['q2_info']) {
+            foreach (explode(', ', $row['q2_info']) as $i) {
+                if (trim($i)) $q2_stats[trim($i)] = ($q2_stats[trim($i)] ?? 0) + 1;
+            }
+        }
+        
+        // Q3
+        if ($row['q3_impression']) {
+            $q3 = $row['q3_impression'];
+            $q3_stats[$q3] = ($q3_stats[$q3] ?? 0) + 1;
+        }
+
+        // Q6
+        if ($row['q6_feature']) {
+            foreach (explode(', ', $row['q6_feature']) as $f) {
+                $f = trim($f);
+                if ($f) {
+                    if ($f === '기타' && $row['q6_other']) $f = '기타: ' . $row['q6_other'];
+                    $q6_stats[$f] = ($q6_stats[$f] ?? 0) + 1;
+                }
+            }
         }
     }
     $avg_nps = $nps_count > 0 ? round($nps_sum / $nps_count, 1) : 0;
-
-    // Path stats
-    $path_stats = [];
-    foreach ($responses as $row) {
-        $p = $row['q1_path'];
-        if ($p === '기타') $p = '기타 (' . $row['q1_other'] . ')';
-        if ($p) {
-            if (!isset($path_stats[$p])) $path_stats[$p] = 0;
-            $path_stats[$p]++;
-        }
-    }
     arsort($path_stats);
+    arsort($q2_stats);
+    arsort($q3_stats);
+    arsort($q6_stats);
 }
 ?>
 <!DOCTYPE html>
@@ -190,7 +252,7 @@ if ($is_logged_in) {
                 <div class="stat-label">평균 추천 의향 (NPS)</div>
             </div>
             <div class="stat-card glass" style="text-align: left;">
-                <div class="stat-label" style="margin-bottom: 1rem; text-align: center;">주요 유입 경로</div>
+                <div class="stat-label" style="margin-bottom: 1rem; text-align: center;">주요 유입 경로 TOP 3</div>
                 <?php 
                 $count = 0;
                 foreach ($path_stats as $path => $pct) {
@@ -206,7 +268,47 @@ if ($is_logged_in) {
             </div>
         </div>
 
-        <h2 style="margin-bottom: 1rem; color: var(--text-main); font-size: 1.5rem;">응답 데이터 (Raw Data)</h2>
+        <!-- Charts Section -->
+        <h2 style="margin-bottom: 1.5rem; color: var(--text-main); font-size: 1.5rem;">상세 통계 (Charts)</h2>
+        <div class="charts-layout" style="display: grid; grid-template-columns: 1fr 2fr; gap: 1.5rem; margin-bottom: 3rem;">
+            
+            <!-- Row 1 -->
+            <div class="stat-card glass" style="padding: 1.5rem; height: 350px; display: flex; flex-direction: column;">
+                <h3 style="margin-bottom: 1rem; color: var(--text-muted); font-size: 1.05rem; text-align: left;">유입 경로 분포 (Q1)</h3>
+                <div style="position: relative; flex: 1;"><canvas id="chartQ1"></canvas></div>
+            </div>
+            <div class="stat-card glass" style="padding: 1.5rem; height: 350px; display: flex; flex-direction: column;">
+                <h3 style="margin-bottom: 1rem; color: var(--text-muted); font-size: 1.05rem; text-align: left;">주요 방문 목적 (Q2)</h3>
+                <div style="position: relative; flex: 1;"><canvas id="chartQ2"></canvas></div>
+            </div>
+
+            <!-- Row 2 -->
+            <div class="stat-card glass" style="padding: 1.5rem; height: 350px; display: flex; flex-direction: column;">
+                <h3 style="margin-bottom: 1rem; color: var(--text-muted); font-size: 1.05rem; text-align: left;">첫인상 평가 (Q3)</h3>
+                <div style="position: relative; flex: 1;"><canvas id="chartQ3"></canvas></div>
+            </div>
+            <div class="stat-card glass" style="padding: 1.5rem; height: 350px; display: flex; flex-direction: column;">
+                <h3 style="margin-bottom: 1rem; color: var(--text-muted); font-size: 1.05rem; text-align: left;">추천 의향 점수 (NPS) 분포</h3>
+                <div style="position: relative; flex: 1;"><canvas id="chartNPS"></canvas></div>
+            </div>
+
+        </div>
+
+        <style>
+            @media (max-width: 900px) {
+                .charts-layout {
+                    grid-template-columns: 1fr !important;
+                }
+            }
+        </style>
+
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+            <h2 style="color: var(--text-main); font-size: 1.5rem; margin: 0;">응답 데이터 (Raw Data)</h2>
+            <a href="?export=csv" class="submit-btn" style="padding: 0.6rem 1.2rem; font-size: 0.95rem; display: inline-flex; align-items: center; gap: 0.5rem; text-decoration: none;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                CSV 다운로드
+            </a>
+        </div>
         <div class="table-container">
             <table>
                 <thead>
@@ -284,7 +386,116 @@ if ($is_logged_in) {
             document.documentElement.classList.toggle('light-mode');
             const theme = document.documentElement.classList.contains('light-mode') ? 'light' : 'dark';
             localStorage.setItem('theme', theme);
+            
+            // Update charts if they exist
+            if (typeof updateChartThemes === 'function') {
+                updateChartThemes();
+            }
         });
     </script>
+    
+    <?php if ($is_logged_in): ?>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+        const q1Data = <?= json_encode(['labels' => array_keys($path_stats), 'data' => array_values($path_stats)]) ?>;
+        const q2Data = <?= json_encode(['labels' => array_keys($q2_stats), 'data' => array_values($q2_stats)]) ?>;
+        const q3Data = <?= json_encode(['labels' => array_keys($q3_stats), 'data' => array_values($q3_stats)]) ?>;
+        const npsData = <?= json_encode(['labels' => array_keys($nps_dist), 'data' => array_values($nps_dist)]) ?>;
+
+        Chart.defaults.font.family = "'Pretendard', sans-serif";
+        
+        function getGridColor() { return document.documentElement.classList.contains('light-mode') ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.05)'; }
+        function getTextColor() { return document.documentElement.classList.contains('light-mode') ? '#64748b' : '#94a3b8'; }
+
+        // Gradient generation function
+        const ctx = document.getElementById('chartQ2').getContext('2d');
+        function createGradient(colorStart, colorEnd) {
+            const grad = ctx.createLinearGradient(0, 0, 0, 400);
+            grad.addColorStop(0, colorStart);
+            grad.addColorStop(1, colorEnd);
+            return grad;
+        }
+
+        const bgColors = [
+            'rgba(59, 130, 246, 0.8)', 'rgba(16, 185, 129, 0.8)', 'rgba(245, 158, 11, 0.8)', 
+            'rgba(239, 68, 68, 0.8)', 'rgba(139, 92, 246, 0.8)', 'rgba(236, 72, 153, 0.8)',
+            'rgba(14, 165, 233, 0.8)', 'rgba(168, 85, 247, 0.8)'
+        ];
+        
+        const gradientBlue = createGradient('rgba(59, 130, 246, 0.9)', 'rgba(59, 130, 246, 0.2)');
+        const gradientPurple = createGradient('rgba(139, 92, 246, 0.9)', 'rgba(139, 92, 246, 0.2)');
+
+        const chartConfig = { 
+            plugins: { 
+                legend: { position: 'right', labels: { color: getTextColor(), padding: 15, font: { size: 11, family: "'Pretendard', sans-serif" } } },
+                tooltip: {
+                    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+                    titleColor: '#fff',
+                    bodyColor: '#e2e8f0',
+                    padding: 12,
+                    cornerRadius: 8,
+                    borderColor: 'rgba(255,255,255,0.1)',
+                    borderWidth: 1,
+                    displayColors: false
+                }
+            }, 
+            maintainAspectRatio: false 
+        };
+
+        const c1 = new Chart(document.getElementById('chartQ1'), {
+            type: 'doughnut',
+            data: { labels: q1Data.labels, datasets: [{ data: q1Data.data, backgroundColor: bgColors, borderWidth: 0, hoverOffset: 4 }] },
+            options: { ...chartConfig, cutout: '65%' }
+        });
+
+        const c2 = new Chart(document.getElementById('chartQ2'), {
+            type: 'bar',
+            data: { labels: q2Data.labels, datasets: [{ label: '방문 횟수', data: q2Data.data, backgroundColor: gradientBlue, borderRadius: 6, borderSkipped: false }] },
+            options: { 
+                maintainAspectRatio: false,
+                plugins: { ...chartConfig.plugins, legend: { display: false } },
+                scales: { 
+                    y: { beginAtZero: true, grid: { color: getGridColor(), borderDash: [5, 5] }, ticks: { stepSize: 1, color: getTextColor(), padding: 10 } },
+                    x: { grid: { display: false }, ticks: { color: getTextColor(), maxRotation: 45, minRotation: 45, font: {size: 10} } }
+                }
+            }
+        });
+
+        const c3 = new Chart(document.getElementById('chartQ3'), {
+            type: 'pie',
+            data: { labels: q3Data.labels, datasets: [{ data: q3Data.data, backgroundColor: bgColors, borderWidth: 0, hoverOffset: 4 }] },
+            options: chartConfig
+        });
+
+        const c4 = new Chart(document.getElementById('chartNPS'), {
+            type: 'bar',
+            data: { labels: npsData.labels, datasets: [{ label: '응답 수', data: npsData.data, backgroundColor: gradientPurple, borderRadius: 6, borderSkipped: false }] },
+            options: { 
+                maintainAspectRatio: false,
+                plugins: { ...chartConfig.plugins, legend: { display: false } },
+                scales: { 
+                    y: { beginAtZero: true, grid: { color: getGridColor(), borderDash: [5, 5] }, ticks: { stepSize: 1, color: getTextColor(), padding: 10 } },
+                    x: { grid: { display: false }, ticks: { color: getTextColor() } }
+                }
+            }
+        });
+
+        window.updateChartThemes = function() {
+            const gridColor = getGridColor();
+            const textColor = getTextColor();
+            [c1, c2, c3, c4].forEach(c => {
+                if (c.options.scales && c.options.scales.y) {
+                    c.options.scales.y.grid.color = gridColor;
+                    c.options.scales.y.ticks.color = textColor;
+                    c.options.scales.x.ticks.color = textColor;
+                }
+                if (c.options.plugins.legend) {
+                    c.options.plugins.legend.labels.color = textColor;
+                }
+                c.update();
+            });
+        };
+    </script>
+    <?php endif; ?>
 </body>
 </html>

@@ -1,10 +1,15 @@
 <?php
+if (function_exists('opcache_reset')) {
+    opcache_reset();
+}
 require_once 'config.php';
 
 // 데이터 초기화 방지: 이미 데이터가 50개 이상 있으면 실행하지 않음
 $count = $pdo->query("SELECT COUNT(*) FROM survey_responses")->fetchColumn();
 if ($count >= 50) {
-    return; // 그냥 종료
+    $already_seeded = true;
+} else {
+    $already_seeded = false;
 }
 
 $sample_data = [
@@ -64,24 +69,67 @@ $sample_data = [
     ['지인 추천', '', '바이브 코딩 학습 자료, 디자인/일러스트 작품', '매우 인상적이고 독창적', '매우 쉬웠다 (직관적)', '완벽한 가이드입니다. 사이트 자체가 훌륭한 레퍼런스예요.', '온라인 코딩 에디터/플레이그라운드, 뉴스레터 구독', '', 10]
 ];
 
-$inserted = 0;
-foreach ($sample_data as $index => $row) {
-    // 임의의 제출 시간 생성 (최근 7일 이내)
-    $days_ago = rand(0, 7);
-    $hours_ago = rand(0, 23);
-    $minutes_ago = rand(0, 59);
-    $timestamp = date('Y-m-d H:i:s', strtotime("-{$days_ago} days -{$hours_ago} hours -{$minutes_ago} minutes"));
+if (!$already_seeded) {
+    $inserted = 0;
+    foreach ($sample_data as $index => $row) {
+        $days_ago = rand(0, 7);
+        $hours_ago = rand(0, 23);
+        $minutes_ago = rand(0, 59);
+        $timestamp = date('Y-m-d H:i:s', strtotime("-{$days_ago} days -{$hours_ago} hours -{$minutes_ago} minutes"));
 
-    $stmt = $pdo->prepare("
-        INSERT INTO survey_responses 
-        (q1_path, q1_other, q2_info, q3_impression, q4_find, q5_content, q6_feature, q6_other, q7_score, created_at) 
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ");
-    
-    $stmt->execute([
-        $row[0], $row[1], $row[2], $row[3], $row[4], $row[5], $row[6], $row[7], $row[8], $timestamp
-    ]);
-    
-    $inserted++;
+        $stmt = $pdo->prepare("
+            INSERT INTO survey_responses 
+            (q1_path, q1_other, q2_info, q3_impression, q4_find, q5_content, q6_feature, q6_other, q7_score, created_at) 
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ");
+        
+        $stmt->execute([
+            $row[0], $row[1], $row[2], $row[3], $row[4], $row[5], $row[6], $row[7], $row[8], $timestamp
+        ]);
+        
+        $inserted++;
+    }
 }
 ?>
+<?php if (basename($_SERVER['PHP_SELF']) === 'seed.php'): ?>
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>샘플 데이터 삽입</title>
+    <link href="https://fonts.googleapis.com/css2?family=Pretendard:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+    <script>
+        if (localStorage.getItem('theme') === 'light') {
+            document.documentElement.classList.add('light-mode');
+        }
+    </script>
+</head>
+<body>
+    <div class="background-elements">
+        <div class="blob blob-1"></div>
+        <div class="blob blob-2" style="background: #10b981;"></div>
+    </div>
+
+    <div class="container" style="display: flex; align-items: center; justify-content: center; min-height: 100vh;">
+        <div class="question-card glass" style="text-align: center; padding: 4rem 2rem;">
+            <?php if ($already_seeded): ?>
+                <div class="success-icon" style="margin: 0 auto 1.5rem; width: 80px; height: 80px; background: rgba(59, 130, 246, 0.1); color: var(--accent); border-radius: 50%; display: flex; align-items: center; justify-content: center;">
+                    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>
+                </div>
+                <h1 style="margin-bottom: 1rem; color: var(--text-main);">안내</h1>
+                <p style="color: var(--text-muted); margin-bottom: 2rem;">이미 샘플 데이터가 50개 이상 존재합니다.<br>대시보드에서 차트와 통계를 확인해 보세요!</p>
+            <?php else: ?>
+                <div class="success-icon" style="margin: 0 auto 1.5rem; width: 80px; height: 80px; background: rgba(16, 185, 129, 0.1); color: #10b981; border-radius: 50%; display: flex; align-items: center; justify-content: center;">
+                    <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+                </div>
+                <h1 style="margin-bottom: 1rem; color: var(--text-main);">성공!</h1>
+                <p style="color: var(--text-muted); margin-bottom: 2rem;">성공적으로 50개의 샘플 데이터를 삽입했습니다. 🎉<br>이제 대시보드에서 화려한 다이나믹 그래프를 확인하세요!</p>
+            <?php endif; ?>
+            <a href="admin.php" class="submit-btn" style="display: inline-flex; text-decoration: none;">대시보드로 이동</a>
+        </div>
+    </div>
+</body>
+</html>
+<?php endif; ?>
